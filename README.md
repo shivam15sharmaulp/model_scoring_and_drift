@@ -29,67 +29,97 @@ git clone https://github.com/udacity/cd0583-model-scoring-and-drift-using-eviden
 **Repository Structure**
 
 ![Directory Tree](./images/tree.png)
-- `static` folder: contains the .html files generated in Heroku.
-- `Procfile`: to get the necessary commands working in Heroku.
-- `main.py`: Python file containing the code to train the model and check the drift.
-- `requirements.txt`: contains the libraries to be installed in Heroku
-- `runtime.txt`: contains the python runtime to be installed in Heroku
+- `generate_reports.py`: downloads the bike-sharing dataset, trains a regression model, and generates the Evidently HTML reports.
+- `main.py`: FastAPI app that serves the generated reports and exposes a health check endpoint.
+- `static/`: generated Evidently HTML dashboards.
+- `Procfile`: command used by Heroku to run the FastAPI app.
+- `requirements.txt`: Python dependencies.
+- `runtime.txt`: Python runtime for Heroku.
 
-The `main.py` file works on monitoring bike demand data. It involves the following steps:
-1. Read the data into a pandas dataframe.
-2. Build and train a regression model.
-3. Use **Evidently** to evaluate model performance. To that end we first implement [column mapping](https://github.com/evidentlyai/evidently/blob/main/docs/book/dashboards/column_mapping.md) as shown below:
-    ```python
-    column_mapping = ColumnMapping()
+### How the project works
 
-    column_mapping.target = target
-    column_mapping.prediction = prediction
-    column_mapping.numerical_features = numerical_features
-    column_mapping.categorical_features = categorical_features
-    ```
-4. The following code helps in getting the model performance and building a dashboard.
-    ```python
-    regression_perfomance_dashboard = Dashboard(tabs=[RegressionPerformanceTab()])
-    regression_perfomance_dashboard.calculate(reference, 
-                                            None,  
-                                            column_mapping=column_mapping)
-    regression_perfomance_dashboard.save("./static/index.html")
-    ```
-    >Note: We have implemented the code to evaluate performance for Week 1, 2, and 3.
-5. Data Drift is calculated using the code below:
-    ```python
-    column_mapping = ColumnMapping()
+The current implementation uses two entry points:
 
-    column_mapping.numerical_features = numerical_features
+1. `generate_reports.py` handles the data and reporting pipeline.
+2. `main.py` serves the generated HTML files through FastAPI.
 
-    data_drift_dashboard = Dashboard(tabs=[DataDriftTab()])
-    data_drift_dashboard.calculate(reference, 
-                                    current.loc['2011-01-29 00:00:00':'2011-02-07 23:00:00'], 
-                                    column_mapping=column_mapping)
+The report-generation flow is:
 
-    data_drift_dashboard.save("./static/data_drift_dashboard_after_week1.html")
-    ```
-    >Note: We have implemented the code to calculate data drift for Week 1 and 2.
+1. Download the UCI Bike Sharing dataset.
+2. Load the hourly data into a pandas dataframe.
+3. Split the data into a reference window and later current windows.
+4. Train a `RandomForestRegressor` on the reference window.
+5. Generate predictions for the reference and current windows.
+6. Use Evidently to create:
+   - a regression performance report for the reference data and for weeks 1, 2, and 3
+   - target drift reports for weeks 1, 2, and 3
+   - data drift reports for weeks 1 and 2
+7. Save the dashboards as HTML files in `static/`.
+
+This repo does not store a pre-trained model artifact. The model is trained in memory each time `generate_reports.py` runs, then its predictions are used immediately to build the reports.
+
+### Running locally
+
+Install dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+Generate the Evidently reports:
+
+```bash
+python generate_reports.py
+```
+
+You can also run:
+
+```bash
+python main.py
+```
+
+When run directly, `main.py` triggers report generation as a convenience entry point.
+
+Start the FastAPI app locally:
+
+```bash
+uvicorn main:app --reload
+```
+
+Useful routes:
+
+- `/` serves the main regression performance dashboard from `static/index.html`
+- `/reports` lists all generated report files
+- `/target_drift_after_week1.html` and similar paths serve the other generated dashboards directly
+- `/health` returns a simple health check response
 
 ### Deploying on Heroku
 
-Follow the steps mentioned below:
-1. Login to your Heroku account and **Create a new app**.
-    ![Create a new app in Heroku](./images/heroku_create_new_app.png)
-2. Choose a unique **App name**, leave region as **United States**, and click on **Create App**.
-    ![Create app](./images/heroku_create_app.png)
-3. In the **Deployment method** section, select **Github - Connect to GitHub**. In the **Connect to GitHub** section, search and connect to your repository.
-    >Note: This should be the forked repository, and NOT the original Udacity repository for this tutorial.
+Heroku deploys this repo as a web app, not as a standalone static webpage. The app is started from the `Procfile` and runs:
 
-    ![Connect to Github](./images/heroku_connect_to_github.png)
-4. In the **Automatic deploys** section, select **main** as the branch you want to deploy (unless you have created some other branch), and click on **Enable Automatic Deploys**. Finally, click on **Deploy Branch**.
-    ![Deploy Branch](./images/heroku_deploy_branch.png)
-5. Click on open app or navigate to *name-of-your-app*.herokuapp.com to see the Regression Model Performance Report. 
-    >Note: Replace *name-of-your-app* with the name you set in Step 1.
-    
-    ![Regression Performance Report](./images/heroku_regression_pr.png)
-6. To see the data drift dashboards generated by Evidently, navigate to *name-of-your-app*.herokuapp.com/target_drift_after_week1.html. 
-    ![Data Drift Week 1](./images/evidently_data_drift_week1.png)
+```bash
+uvicorn main:app --host=0.0.0.0 --port=${PORT}
+```
 
-    Replace *week1* with *week2* in the url above to see data drift after week 2.
-    ![Data Drift Week 2](./images/evidently_data_drift_week2.png)
+That FastAPI app serves the generated HTML dashboards from `static/`.
+
+Recommended deployment flow:
+
+1. Generate the reports locally:
+
+   ```bash
+   python generate_reports.py
+   ```
+
+2. Commit the generated files in `static/`.
+3. Push the repository to GitHub.
+4. Create a Heroku app and connect it to your GitHub repository.
+5. Deploy the `main` branch.
+
+After deployment:
+
+- `https://<your-app>.herokuapp.com/` shows the main regression dashboard
+- `https://<your-app>.herokuapp.com/reports` lists all generated report files
+- `https://<your-app>.herokuapp.com/target_drift_after_week1.html` opens a specific dashboard directly
+
+Note: the current Heroku startup command serves the generated reports, but it does not generate them during dyno startup. Make sure the HTML files in `static/` are already present before deploying.
